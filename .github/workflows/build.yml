@@ -1,0 +1,106 @@
+name: build
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Lighten-Windows-x64.zip }
+          - { os: ubuntu-22.04, name: Lighten-Linux-x64.tar.gz }
+          - { os: ubuntu-22.04-arm, name: Lighten-Linux-arm64.tar.gz }
+          - { os: macos-15, name: Lighten-Mac-Apple-Silicon.zip }
+          - { os: macos-15-intel, name: Lighten-Mac-Intel.zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env: { MACOSX_DEPLOYMENT_TARGET: "11.0", PYTHONIOENCODING: utf-8 }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version of the app
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libxkbcommon-dev libwayland-dev xvfb imagemagick fonts-dejavu-core fonts-noto-cjk
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Lightens a real browser with 4 profiles and undoes it
+        run: |
+          case "$RUNNER_OS" in
+            Windows) python tests/with_browser.py target/release/lighten.exe Edge "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; python tests/with_browser.py target/release/lighten.exe Chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
+            macOS) python tests/with_browser.py target/release/lighten Chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --use-mock-keychain ;;
+            Linux) if [ -e /opt/google/chrome/chrome ]; then n=Chrome; b=/opt/google/chrome/chrome; else sudo snap install chromium; n=Chromium; b=/snap/bin/chromium; fi
+              xvfb-run -a python tests/with_browser.py target/release/lighten $n $b --no-sandbox --password-store=basic ;;
+          esac
+      - name: Opens its window and stays light
+        run: |
+          run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a -s '-screen 0 1280x860x24'"; fi
+          eval "$run python tests/window.py target/release/lighten window.png" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Updates itself from an old build to a new one
+        run: |
+          run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a -s '-screen 0 1280x860x24'"; fi
+          eval "$run python tests/update.py target/release/lighten$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+      - name: Package
+        run: |
+          mkdir dist
+          case "$RUNNER_OS" in
+            Windows) cp target/release/lighten.exe "dist/Lighten.exe"; cp README.md dist; cd dist; 7z a ../${{ matrix.name }} . ;;
+            Linux) cp target/release/lighten README.md dist; tar czf ${{ matrix.name }} -C dist . ;;
+            macOS) ./assets/mac-app.sh target/release/lighten "dist/Lighten.app"; ditto -c -k --keepParent "dist/Lighten.app" ${{ matrix.name }} ;;
+          esac
+      - name: The download itself works
+        run: |
+          mkdir unpacked
+          case "$RUNNER_OS" in
+            Windows) 7z x -ounpacked ${{ matrix.name }} >/dev/null; "unpacked/Lighten.exe" --check | cat ;;
+            Linux) tar xzf ${{ matrix.name }} -C unpacked; unpacked/lighten --check ;;
+            macOS)
+              ditto -x -k ${{ matrix.name }} unpacked; app="unpacked/Lighten.app"
+              codesign --verify --strict "$app"; "$app/Contents/MacOS/lighten" --check
+              open "$app"; sleep 5; pgrep -fl "Lighten.app/Contents/MacOS/lighten" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: "${{ matrix.name }}" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "picture-${{ matrix.os }}", path: window.png, if-no-files-found: ignore }
+  release:
+    # Only when every system above passed.
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "Lighten-*", merge-multiple: true, path: files }
+      - name: Fill a draft, compare it, then publish it
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}" }
+        run: |
+          # The app looks for exactly these names, so they must never change.
+          names="Lighten-Linux-arm64.tar.gz Lighten-Linux-x64.tar.gz Lighten-Mac-Apple-Silicon.zip Lighten-Mac-Intel.zip Lighten-Windows-x64.zip"
+          cd files; [ "$(ls | LC_ALL=C sort | xargs)" = "$names" ] || { echo "::error::Wrong files: $(ls | xargs)"; exit 1; }
+          sha256sum * > SHA256SUMS.txt
+          awk -v v="## ${TAG#v}" '/^## /{on=($0==v); next} on' ../CHANGELOG.md > ../notes.md
+          grep -q . ../notes.md || { echo "::error::CHANGELOG.md says nothing about ${TAG#v}"; exit 1; }
+          # A draft from an earlier try is used again. A published release is never changed.
+          case "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)" in
+            false) echo "::error::$TAG is published already"; exit 1 ;;
+            none) gh release create "$TAG" --draft --verify-tag --title "Lighten ${TAG#v}" --notes-file ../notes.md ;;
+          esac
+          gh release upload "$TAG" * --clobber
+          listed="$(gh release view "$TAG" --json assets --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | LC_ALL=C sort)"
+          [ "$listed" = "$(sha256sum * | LC_ALL=C sort)" ] || { echo "::error::The draft differs from the files that were built"; exit 1; }
+          gh release edit "$TAG" --draft=false --latest

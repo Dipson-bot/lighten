@@ -1,0 +1,40 @@
+[package]
+name = "lighten"
+version = "0.1.0"
+edition = "2021"
+description = "Makes Chrome, Brave, Edge and the computer itself use less memory, with undo"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+egui-winit = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
+hdrshot-egui-backend = "0.2"
+memmap2 = "0.9"
+self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "native-certs", "archive-zip", "compression-zip-deflate", "compression-tar-gz"] }
+# float_roundtrip: browser settings must come back exactly as they were.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.11"
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemInformation", "Win32_Foundation", "Win32_System_WindowsProgramming", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+winreg = "0.56"
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+# Drawing speed matters more than size here.
+[profile.release.package.hdrshot-egui-backend]
+opt-level = 3
+
+# The tests draw every page at many sizes.
+[profile.dev.package."*"]
+opt-level = 2

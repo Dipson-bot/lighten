@@ -1,5 +1,6 @@
 //! Finds the browsers and their profiles, and changes, checks and undoes their settings.
 
+use crate::sleeper::{self, Everywhere};
 use crate::system::{self, Proc, State};
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -377,9 +378,16 @@ pub struct Seen {
     pub error: Option<String>,
     /// Settings this app changed that were changed back since.
     pub lost: Vec<&'static str>,
+    /// Whether the tab sleeper is set up for all profiles at once.
+    pub everywhere: Everywhere,
 }
 
 impl Seen {
+    /// Profiles whose tabs stay awake and that will not get the tab sleeper by themselves.
+    pub fn awake(&self) -> usize {
+        if self.everywhere == Everywhere::On { 0 } else { self.profiles.iter().filter(|p| !p.sleeper).count() }
+    }
+
     pub fn measure(&mut self, procs: &[Proc]) {
         self.state = system::state(&self.browser, procs);
         self.memory = if let State::Running(pid) = self.state { memory(pid, procs) } else { Memory::default() };
@@ -392,7 +400,7 @@ pub fn look(b: Browser, procs: &[Proc]) -> Seen {
         Ok((p, t)) => (p, t, None),
         Err(e) => (vec![], vec![], Some(e)),
     };
-    let mut seen = Seen { browser: b, state: State::Closed, profiles, todo, memory: Memory::default(), error, lost: vec![] };
+    let mut seen = Seen { everywhere: sleeper::state(b.name), browser: b, state: State::Closed, profiles, todo, memory: Memory::default(), error, lost: vec![] };
     seen.measure(procs);
     seen
 }

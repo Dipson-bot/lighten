@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.1
+
+- "Make lighter" now adds the tab sleeper to every profile of Chrome and Brave at once (Windows), with 5 minutes and 0 tabs already set. That is where the big saving comes from. Before, it had to be added in each profile by hand. Windows asks for permission once, and Undo removes it again.
+- The app no longer says that a browser is set up while its tabs still stay awake.
+- There is a version for Macs with an Intel processor.
+
 ## 0.1.0
 
 First version: lightens Chrome, Brave, Edge, Chromium and Vivaldi with all their profiles, lists startup programs and heavy programs, undoes every change, writes instructions for a coding assistant, and updates itself.

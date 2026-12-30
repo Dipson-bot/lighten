@@ -4,6 +4,7 @@
 mod actions;
 mod browsers;
 mod look;
+mod sleeper;
 mod system;
 mod update;
 mod window;
@@ -12,6 +13,7 @@ use actions::{reserved, size, Look};
 use browsers::{Browser, Res, Seen};
 use egui::RichText;
 use look::{main_button, GOOD, WARN};
+use sleeper::Everywhere;
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -178,27 +180,51 @@ impl App {
                 ui.label("Lighten works with Chrome, Brave, Edge, Chromium and Vivaldi. Open the browser once, then come back.");
             });
         }
-        let chosen: Vec<&Seen> = look.browsers.iter().filter(|s| !self.skip.contains(s.browser.name) && self.todo(s) > 0).collect();
+        let wanted = |s: &&Seen| !self.skip.contains(s.browser.name);
+        let chosen: Vec<&Seen> = look.browsers.iter().filter(wanted).filter(|s| self.todo(s) > 0).collect();
+        // Also when every profile has it already: added by hand it keeps 6 tabs awake, which this sets to 0.
+        let mut asleep: Vec<String> = look.browsers.iter().filter(wanted).filter(|s| s.everywhere == Everywhere::Off).map(|s| s.browser.name.to_string()).collect();
+        asleep.dedup();
         let used: u64 = look.browsers.iter().map(|s| s.memory.total).sum();
-        let awake = look.browsers.iter().flat_map(|s| &s.profiles).any(|p| !p.sleeper);
-        let (title, about) = match (chosen.is_empty(), used) {
-            (true, _) if awake => ("The settings are done".to_string(), "One step is left for the big saving: add the tab sleeper below."),
-            (true, _) => ("Your browsers are set up".to_string(), "Unused tabs go to sleep. A tab loads again when you click it."),
-            (false, 0) => ("Make your browsers lighter".to_string(), "Changes the settings, checks them, and keeps a copy to undo it."),
-            (false, _) => (format!("Browsers use {}", size(used)), "Changes the settings, checks them, and keeps a copy to undo it."),
+        let ready = chosen.is_empty() && asleep.is_empty();
+        let title = match used {
+            _ if ready && look.browsers.iter().any(|s| s.awake() > 0) => "Almost done".to_string(),
+            _ if ready => "Your browsers are set up".to_string(),
+            0 => "Make your browsers lighter".to_string(),
+            _ => format!("Browsers use {}", size(used)),
         };
-        if look::hero(ui, &title, about, if chosen.is_empty() { "Check again" } else { "Make lighter" }) {
-            if chosen.is_empty() {
+        let about = match (ready, asleep.is_empty()) {
+            (true, _) if title == "Almost done" => "The big saving is missing: add the tab sleeper to the profiles below.",
+            (true, _) => "Tabs you do not use for 5 minutes go to sleep. A tab loads again when you click it.",
+            (false, false) => "Lets unused tabs sleep in every profile, which saves the most, and changes the settings. You can undo it.",
+            (false, true) => "Changes the settings, checks them, and keeps a copy to undo it.",
+        };
+        if look::hero(ui, &title, about, if ready { "Check again" } else { "Make lighter" }) {
+            if ready {
                 let _ = self.jobs.send(Job::Refresh);
             } else {
-                let names: Vec<&str> = chosen.iter().map(|s| s.browser.name).collect();
+                let mut text = String::new();
+                if !asleep.is_empty() {
+                    let names = asleep.join(" and ");
+                    text += &format!("The free extension Auto Tab Discard is added to every profile of {names}. Windows asks for your permission once. {names} will then say \"Managed by your organization\", which only means that this setting exists.\n\n");
+                }
+                if !chosen.is_empty() {
+                    let names: Vec<&str> = chosen.iter().map(|s| s.browser.name).collect();
+                    text += &format!("The settings of {} change too.\n\n{CLOSING}", names.join(", "));
+                }
                 let (list, more): (Vec<Browser>, bool) = (chosen.iter().map(|s| s.browser.clone()).collect(), self.more);
                 self.confirm = Some(Confirm {
                     title: "Make browsers lighter?",
-                    text: format!("This changes {}.\n\n{CLOSING}", names.join(", ")),
+                    text,
                     button: "Make lighter",
                     work: Box::new(move |pc, say| {
-                        let results: Vec<Res<String>> = list.iter().map(|b| actions::optimize(b, more, pc, say)).collect();
+                        let mut results = vec![];
+                        // First, while the user is still looking and can answer Windows' question.
+                        if !asleep.is_empty() {
+                            say("Waiting for your permission...".into());
+                            results.push(actions::sleeper_everywhere(asleep));
+                        }
+                        results.extend(list.iter().map(|b| actions::optimize(b, more, pc, say)));
                         let text = |r: &Res<String>| match r {
                             Ok(t) | Err(t) => t.clone(),
                         };
@@ -267,7 +293,22 @@ impl App {
             }
             ui.separator();
             ui.label(RichText::new("Tab sleeper").strong());
-            ui.add(egui::Label::new(RichText::new("Saves the most. After adding it, set 5 minutes and 0 inactive tabs in its options.").small().weak()).wrap());
+            let (all, have) = (s.profiles.len(), s.profiles.iter().filter(|p| p.sleeper).count());
+            match s.everywhere {
+                Everywhere::On => {
+                    let text = if have < all { format!("{have} of {all} have it. The others get it when you open them.") } else { "Tabs sleep after 5 minutes without use".into() };
+                    return look::entry(ui, "All profiles", &text, 0.0, |ui| look::chip(ui, GOOD, "Done"));
+                }
+                Everywhere::Off if have < all => {
+                    look::bullet(ui, WARN, &format!("{} of {all} profiles keep every tab awake. \"Make lighter\" adds it to all of them.", all - have));
+                }
+                Everywhere::Off => look::bullet(ui, WARN, "Added by hand, so it may keep 6 tabs awake. \"Make lighter\" sets that to 0 in every profile."),
+                Everywhere::Company => {
+                    look::bullet(ui, WARN, "A company manages the extensions here, so ask its administrator if you cannot add it.");
+                }
+                _ => {}
+            }
+            ui.add(egui::Label::new(RichText::new("If you add it yourself, set 5 minutes and 0 inactive tabs in its options. Without that it hardly saves anything.").small().weak()).wrap());
             for p in &s.profiles {
                 let state = if p.sleeper { "Auto Tab Discard is installed" } else { "Unused tabs stay in memory" };
                 look::entry(ui, &p.name, state, 26.0, |ui| {
@@ -627,8 +668,16 @@ fn terminal(command: &str, args: &[String]) -> Res<()> {
                 return Err(failed.join(" "));
             }
         }
+        "--sleeper" => {
+            let mut names: Vec<String> = browsers::find().iter().filter(|b| sleeper::state(b.name) == Everywhere::Off).map(|b| b.name.to_string()).collect();
+            names.dedup();
+            println!("{}", if names.is_empty() { "There is no browser left to add it to.".into() } else { actions::sleeper_everywhere(names)? });
+        }
+        // Started by the app itself, with an administrator's rights.
+        "--sleeper-on" => sleeper::as_administrator(&args[1..], true)?,
+        "--sleeper-off" => sleeper::as_administrator(&args[1..], false)?,
         "--undo" => println!("{}", actions::undo_all(&mut pc, &say)?),
-        _ => return Err("Use --check, --optimize [--more], --undo or --prompt.".into()),
+        _ => return Err("Use --check, --optimize [--more], --sleeper, --undo or --prompt.".into()),
     }
     Ok(())
 }
@@ -677,6 +726,7 @@ mod tests {
             let data = b.data.clone();
             let mut s = browsers::look(b, &[]);
             std::fs::remove_dir_all(data).unwrap();
+            s.everywhere = if name == "Edge" { Everywhere::Unavailable } else if trouble { Everywhere::Off } else { Everywhere::On };
             let folder = std::mem::replace(&mut s.browser.data, format!("/home/me/{name}").into());
             s.todo.iter_mut().for_each(|c| c.file = s.browser.data.join(c.file.strip_prefix(&folder).unwrap()));
             s.memory = Memory { total: 2_900 << 20, reserved: 4_100 << 20, pages: 1_900 << 20, page_count: 13, extensions: 480 << 20 };

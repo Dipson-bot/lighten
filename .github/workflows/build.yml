@@ -52,6 +52,9 @@ jobs:
         run: |
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a -s '-screen 0 1280x860x24'"; fi
           eval "$run python tests/update.py target/release/lighten$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+      - name: The memory goes down and stays down
+        if: runner.os == 'Windows'
+        run: python tests/sleeper.py target/release/lighten.exe Chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         run: |
           mkdir dist

@@ -1,6 +1,6 @@
 [package]
 name = "lighten"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Makes Chrome, Brave, Edge and the computer itself use less memory, with undo"
 
@@ -19,7 +19,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_System_SystemInformation", "Win32_Foundation", "Win32_System_WindowsProgramming", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemInformation", "Win32_Foundation", "Win32_System_WindowsProgramming", "Win32_System_Registry", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
 
 [target."cfg(windows)".build-dependencies]

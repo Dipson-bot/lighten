@@ -5,7 +5,7 @@ Makes Chrome, Brave, Edge, Chromium and Vivaldi use less memory, and shows what 
 ## What it does
 
 - **Browsers.** One button closes the browser, makes a copy of its settings, turns on Memory Saver at its strongest level, stops it from running after the last window is closed, opens it again with all windows and tabs, and checks that the settings stayed. It handles all profiles at once.
-- **Tab sleeper.** Sleeping tabs save far more than all settings together. Lighten shows which profiles have no tab sleeper and opens the page of the free extension Auto Tab Discard in that profile. You press "Add" yourself. Then set 5 minutes and 0 inactive tabs in its options.
+- **Tab sleeper.** Sleeping tabs save far more than all settings together. For Chrome and Brave on Windows, the same button adds the free extension Auto Tab Discard to every profile, with 5 minutes and 0 inactive tabs set. Windows asks for permission once. The browser then says "Managed by your organization", which only means that this setting exists; if a company really manages your extensions, Lighten leaves them alone. For other browsers, macOS and Linux, Lighten opens the extension's page in each profile: press "Add" there, then set 5 minutes and 0 inactive tabs in its options.
 - **This computer.** Shows what starts with the computer and what uses the most memory. You can turn startup programs and window effects off.
 - **Undo.** Every change can be undone, one by one or all at once. Settings you changed yourself since then stay.
 - **Help.** If something does not work, copy ready-made instructions for a coding assistant.
@@ -25,7 +25,7 @@ Windows may warn about an unknown publisher, because the app is not signed: "Mor
 
 ## Without the window
 
-`lighten --check`, `lighten --optimize [--more]`, `lighten --undo`, `lighten --prompt`
+`lighten --check`, `lighten --optimize [--more]`, `lighten --sleeper`, `lighten --undo`, `lighten --prompt`
 
 ## Build it
 

@@ -1,6 +1,7 @@
 //! What the buttons do, the history that makes everything undoable, and the instructions for a coding assistant.
 
 use crate::browsers::{self, Browser, Change, Res, Seen};
+use crate::sleeper::{self, Everywhere};
 use crate::system::{self, Computer, Startup, State};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ pub enum What {
     Browser { name: String, data: PathBuf, changes: Vec<Change> },
     Startup { id: String, name: String, on: bool },
     Effects { before: Vec<(String, String)> },
+    Sleeper { names: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +43,7 @@ impl Entry {
             What::Browser { name, changes, .. } => format!("{name}: {} changed", settings(changes.len())),
             What::Startup { name, on, .. } => format!("{name}: turned {} at startup", if *on { "on" } else { "off" }),
             What::Effects { .. } => "Window effects turned off".into(),
+            What::Sleeper { names } => format!("{}: tab sleeper added to all profiles", names.join(", ")),
         }
     }
 
@@ -52,6 +55,7 @@ impl Entry {
             }
             What::Startup { id, name, on } => json!({"kind": "startup", "id": id, "name": name, "on": on}),
             What::Effects { before } => json!({"kind": "effects", "before": before}),
+            What::Sleeper { names } => json!({"kind": "sleeper", "names": names}),
         };
         v["when"] = json!(self.when);
         v["undone"] = json!(self.undone);
@@ -81,6 +85,7 @@ impl Entry {
                 let pairs = v["before"].as_array()?.iter().map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())));
                 What::Effects { before: pairs.collect::<Option<_>>()? }
             }
+            "sleeper" => What::Sleeper { names: v["names"].as_array()?.iter().map(|n| n.as_str().map(String::from)).collect::<Option<_>>()? },
             _ => return None,
         };
         Some(Entry { when: text("when")?, what, undone: v["undone"].as_bool()? })
@@ -218,6 +223,21 @@ pub fn optimize(b: &Browser, more: bool, pc: &mut Computer, say: &dyn Fn(String)
     Ok(format!("{}: {} changed and checked.", b.name, settings(changed.len())))
 }
 
+/// Adds the tab sleeper to every profile of these browsers. Windows asks the user for permission.
+pub fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
+    remember(What::Sleeper { names: names.clone() })?;
+    if let Err(e) = sleeper::switch(&names, true) {
+        // Nothing was changed, so there is nothing to undo.
+        let mut list = history()?;
+        if names.iter().all(|n| sleeper::state(n) != Everywhere::On) {
+            list.pop();
+            save_history(&list)?;
+        }
+        return Err(e);
+    }
+    Ok(format!("{} adds the tab sleeper to every profile: open ones within a minute, the others when you open them. Tabs you do not use then go to sleep after 5 minutes, so look at the memory again in 10 minutes.", names.join(" and ")))
+}
+
 pub fn switch_startup(s: &Startup, on: bool) -> Res<String> {
     remember(What::Startup { id: s.id.clone(), name: s.name.clone(), on })?;
     system::switch_startup(&s.id, on)?;
@@ -252,6 +272,10 @@ pub fn undo(at: usize, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
         What::Effects { before } => {
             system::set_effects(before)?;
             "Window effects are back.".into()
+        }
+        What::Sleeper { names } => {
+            sleeper::switch(names, false)?;
+            format!("{} removes the tab sleeper the next time it starts. If you had added it yourself in a profile, add it there again.", names.join(" and "))
         }
     };
     list[at].undone = true;
@@ -299,6 +323,9 @@ pub fn prompt(look: &Look) -> String {
         for p in &s.profiles {
             t += &format!("- Profile folder \"{}\": {} extensions, Auto Tab Discard {}\n", p.dir, p.extensions, if p.sleeper { "installed" } else { "NOT installed" });
         }
+        if s.everywhere == Everywhere::On {
+            t += "- Lighten added Auto Tab Discard to every profile with a Windows policy (ExtensionSettings, and 5 minutes and 0 tabs under 3rdparty). Keep it.\n";
+        }
         if let Some(e) = &s.error {
             t += &format!("- Problem: {e}\n");
         }
@@ -325,7 +352,7 @@ pub fn prompt(look: &Look) -> String {
          3. Copy every file to a name ending in .bak-DATE-TIME before you edit it, and tell me the names.\n\
          4. The files are JSON. Dots in a setting's name mean nested groups. Change only the settings listed, write to a new file, check that it is valid JSON, then swap it in.\n\
          5. Do not touch \"Secure Preferences\", cookies, passwords, history, sessions or extensions' data. Do not delete profiles.\n\
-         6. Do not turn off hardware acceleration, updates or antivirus, and do not set company policies.\n\
+         6. Do not turn off hardware acceleration, updates or antivirus, and do not set other company policies.\n\
          7. Afterwards open the browser with --restore-last-session, wait 15 seconds, and read the files again to see which settings stayed.\n",
         if cfg!(windows) {
             "Ask me to close it with its menu > Exit, then check that no process is left. Do not force it to end."
@@ -371,6 +398,7 @@ mod tests {
             What::Browser { name: "Chrome".into(), data: "/x".into(), changes: vec![change(None), change(Some(Value::Null)), change(Some(json!(true)))] },
             What::Startup { id: "Run|A".into(), name: "A".into(), on: false },
             What::Effects { before: vec![("animations".into(), "true".into())] },
+            What::Sleeper { names: vec!["Chrome".into(), "Brave".into()] },
         ];
         for what in list {
             let e = Entry { when: "2026-01-02 03:04:05".into(), what, undone: false };

@@ -286,14 +286,17 @@ pub fn split(ui: &mut Ui, parts: &[(&str, String, u64)]) {
     }
     ui.horizontal_wrapped(|ui| {
         for (n, (name, value, _)) in parts.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, 3, colors[n % 3]);
-                ui.add(egui::Label::new(RichText::new(*name).small().weak()).extend());
-                ui.add(egui::Label::new(RichText::new(value).small()).extend());
-                ui.add_space(8.0);
-            });
+            // One piece each, so that a narrow window moves a whole label to the next line.
+            let font = egui::FontId::proportional(12.0);
+            let label = ui.painter().layout_no_wrap(name.to_string(), font.clone(), ui.visuals().weak_text_color());
+            let number = ui.painter().layout_no_wrap(value.clone(), font, ui.visuals().text_color());
+            let (r, part) = ui.allocate_exact_size(egui::vec2(16.0 + label.size().x + 6.0 + number.size().x + 8.0, 16.0), egui::Sense::hover());
+            part.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name} {value}")));
+            ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(r.left() + 5.0, r.center().y), egui::Vec2::splat(10.0)), 3, colors[n % 3]);
+            let top = r.center().y - label.size().y / 2.0;
+            let after = r.left() + 22.0 + label.size().x;
+            ui.painter().galley(egui::pos2(r.left() + 16.0, top), label, Color32::PLACEHOLDER);
+            ui.painter().galley(egui::pos2(after, top), number, Color32::PLACEHOLDER);
         }
     });
 }

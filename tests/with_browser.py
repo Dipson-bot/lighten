@@ -6,7 +6,8 @@ Uses its own data folder. The user's browser is not touched.
 import collections, http.server, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 lighten, name, browser, extra = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
-home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="lighten-")))
+# Browsers from the snap store may only use the home folder.
+home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="lighten-", dir=pathlib.Path.home() if browser.startswith("/snap/") else None)))
 data = home / "data"
 
 
@@ -65,6 +66,9 @@ def run(*command):
         said.seek(0)
         text = said.read()
     print("$", *command, "\n" + text, flush=True)
+    if code and os.name != "nt":
+        print("\n".join(line[:200] for line in subprocess.check_output(["ps", "-axo", "pid,ppid,stat,args"], text=True).split("\n") if str(data) in line or "defunct" in line or "hrom" in line))
+        print([(p.name, os.path.islink(p) and os.readlink(p)) for p in data.glob("Singleton*")], flush=True)
     assert code == 0, "lighten failed"
     return text
 

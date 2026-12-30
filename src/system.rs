@@ -39,13 +39,15 @@ impl Computer {
         self.sys
             .processes()
             .iter()
+            // Ended, but its parent has not noticed yet. It would look like a browser that does not close.
+            .filter(|(_, p)| p.status() != sysinfo::ProcessStatus::Zombie)
             .map(|(pid, p)| (pid, p, own_memory(pid.as_u32(), p)))
             .map(|(pid, p, (memory, reserved))| Proc {
                 pid: pid.as_u32(),
                 parent: p.parent().map_or(0, |p| p.as_u32()),
                 name: p.name().to_string_lossy().into_owned(),
                 exe: p.exe().map(Path::to_path_buf).unwrap_or_default(),
-                cmd: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+                cmd: words(p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect()),
                 memory,
                 reserved,
             })
@@ -145,6 +147,14 @@ pub enum State {
     Running(u32),
     /// It runs, but the app cannot tell which program it is, so the user has to close it.
     Unclear,
+}
+
+/// On Linux the browser's helpers write their whole command line as one text.
+fn words(cmd: Vec<String>) -> Vec<String> {
+    match cmd.as_slice() {
+        [one] if one.contains(" --type=") => one.split(' ').map(String::from).collect(),
+        _ => cmd,
+    }
 }
 
 fn is_main(p: &Proc) -> bool {
@@ -284,6 +294,7 @@ fn keep(text: &str) -> bool {
 }
 
 /// The program in a command line: "C:\a b\x.exe" --tray, or C:\a b\x.exe --tray.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn program(command: &str) -> &str {
     let c = command.trim();
     if let Some(rest) = c.strip_prefix('"') {
@@ -555,6 +566,13 @@ pub fn set_effects(values: &[(String, String)]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_command_lines_written_as_one_text() {
+        let all = |t: &[&str]| t.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(words(all(&["/opt/chrome --type=renderer --extension-process"])), all(&["/opt/chrome", "--type=renderer", "--extension-process"]));
+        assert_eq!(words(all(&["/a b/chrome"])), all(&["/a b/chrome"]));
+    }
 
     #[test]
     fn finds_the_program_in_a_command() {

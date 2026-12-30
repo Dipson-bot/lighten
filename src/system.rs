@@ -158,7 +158,8 @@ fn words(cmd: Vec<String>) -> Vec<String> {
 }
 
 fn is_main(p: &Proc) -> bool {
-    !p.cmd.is_empty() && !p.cmd.iter().any(|a| a.starts_with("--type="))
+    // The crash reporter names no type on Mac and Linux, and can outlive the browser.
+    !p.cmd.is_empty() && !p.cmd[0].contains("crashpad") && !p.cmd.iter().any(|a| a.starts_with("--type="))
 }
 
 #[cfg(windows)]
@@ -208,7 +209,7 @@ pub fn close(b: &Browser, pc: &mut Computer) -> Res<bool> {
         State::Running(pid) => end(pid, pc),
     }
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    while start.elapsed() < Duration::from_secs(40) {
         std::thread::sleep(Duration::from_millis(400));
         if state(b, &pc.procs()) == State::Closed {
             return Ok(true);
@@ -566,6 +567,14 @@ pub fn set_effects(values: &[(String, String)]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_browser_itself_counts_as_running() {
+        let p = |cmd: &[&str]| Proc { pid: 1, parent: 0, name: "chrome".into(), exe: "/opt/chrome".into(), cmd: cmd.iter().map(|c| c.to_string()).collect(), memory: 0, reserved: 0 };
+        assert!(is_main(&p(&["/opt/chrome", "--restore-last-session"])));
+        assert!(!is_main(&p(&["/opt/chrome", "--type=renderer"])));
+        assert!(!is_main(&p(&["/opt/chrome_crashpad_handler", "--monitor-self-annotation=ptype=crashpad-handler"])));
+    }
 
     #[test]
     fn reads_command_lines_written_as_one_text() {

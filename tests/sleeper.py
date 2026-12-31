@@ -13,11 +13,14 @@ times = (sys.argv[4] if len(sys.argv) > 4 else "5").split(",")
 home = pathlib.Path(tempfile.mkdtemp())
 data = home / "data"
 folders = ["Default", "Profile 1", "Profile 2", "Profile 3"]
-SCRIPT = b"<script>window.x=[];for(let i=0;i<100;i++){const a=new Uint8Array(1<<20);crypto.getRandomValues(a.subarray(0,65536));for(let j=65536;j<a.length;j+=64)a[j]=j*i;x.push(a)}</script>"
+SCRIPT = b"<script>window.x=[];for(let i=0;i<100;i++){const a=new Uint8Array(1<<20);crypto.getRandomValues(a.subarray(0,65536));for(let j=65536;j<a.length;j+=64)a[j]=j*i;x.push(a)}fetch('/full'+location.pathname)</script>"
+full = set()  # The pages that hold all their memory.
 
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/full/"):
+            full.add(self.path)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -71,7 +74,8 @@ for n, folder in enumerate(folders):
     urls = [f"http://127.0.0.1:{web.server_port}/p{n}t{t}" for t in range(3 if n < 3 else 4)]
     subprocess.Popen([browser, f"--user-data-dir={data}", *args, f"--profile-directory={folder}", *urls])
     time.sleep(5)
-time.sleep(30)
+wait("every page is loaded", lambda: len(full) == 13, 180)
+time.sleep(20)
 before = measure("before")
 assert before[1] == 13, before
 # Like someone who used an older version: the settings are done already, and only the tab sleeper is missing.

@@ -52,9 +52,6 @@ jobs:
         run: |
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a -s '-screen 0 1280x860x24'"; fi
           eval "$run python tests/update.py target/release/lighten$([ "$RUNNER_OS" = Windows ] && echo .exe)"
-      - name: The memory goes down and stays down
-        if: runner.os == 'Windows'
-        run: python tests/sleeper.py target/release/lighten.exe Chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         run: |
           mkdir dist
@@ -79,9 +76,36 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "picture-${{ matrix.os }}", path: window.png, if-no-files-found: ignore }
+  saving:
+    # Takes a quarter of an hour, so it runs next to the others.
+    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave] } }
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: utf-8 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - if: matrix.browser == 'Brave'
+        run: |
+          gh release download -R brave/brave-browser -p BraveBrowserStandaloneSilentSetup.exe
+          Start-Process .\BraveBrowserStandaloneSilentSetup.exe
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"); $i++) { Start-Sleep 3 }
+          Start-Sleep 15; Get-Process brave -EA 0 | Stop-Process -Force -EA 0
+      - name: The memory goes down and stays down
+        shell: bash
+        run: |
+          case "${{ matrix.browser }}" in
+            Chrome) b="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
+            Brave) b="C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" ;;
+          esac
+          python -u tests/sleeper.py target/release/lighten.exe ${{ matrix.browser }} "$b" | tee -a "$GITHUB_STEP_SUMMARY"
   release:
     # Only when every system above passed.
-    needs: build
+    needs: [build, saving]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions: { contents: write }

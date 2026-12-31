@@ -188,13 +188,34 @@ fn while_closed(b: &Browser, pc: &mut Computer, say: &dyn Fn(String), work: impl
     result
 }
 
-pub fn optimize(b: &Browser, more: bool, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
+/// Everything "Make lighter" does: the tab sleeper for the browsers in `asleep`, then the settings of all in `list`.
+pub fn lighten(list: &[Browser], asleep: Vec<String>, more: bool, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
+    let mut results = vec![];
+    // First, while the user is still looking and can answer Windows' question.
+    if !asleep.is_empty() {
+        say("Waiting for your permission...".into());
+        results.push(sleeper_everywhere(asleep.clone()));
+    }
+    let added = results.iter().all(Res::is_ok);
+    for b in list {
+        results.push(optimize(b, more, added && asleep.iter().any(|n| n == b.name), pc, say));
+    }
+    let failed = results.iter().any(Res::is_err);
+    let all = results.into_iter().map(|r| r.unwrap_or_else(|e| e)).collect::<Vec<_>>().join(" ");
+    if failed { Err(all) } else { Ok(all) }
+}
+
+/// `restart`: also when no setting changes. An open browser may notice the tab sleeper's options only much later.
+pub fn optimize(b: &Browser, more: bool, restart: bool, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
     let wanted = |b: &Browser| -> Res<Vec<Change>> {
         let mut todo = browsers::plan(b, &browsers::profiles(b)?)?;
         todo.retain(|c| more || !c.more);
         Ok(todo)
     };
     if wanted(b)?.is_empty() {
+        if restart {
+            return while_closed(b, pc, say, || Ok(format!("{} is set up.", b.name)));
+        }
         return Ok(format!("{} is already set up.", b.name));
     }
     let mut changed = vec![];
@@ -224,7 +245,7 @@ pub fn optimize(b: &Browser, more: bool, pc: &mut Computer, say: &dyn Fn(String)
 }
 
 /// Adds the tab sleeper to every profile of these browsers. Windows asks the user for permission.
-pub fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
+fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
     remember(What::Sleeper { names: names.clone() })?;
     if let Err(e) = sleeper::switch(&names, true) {
         // Nothing was changed, so there is nothing to undo.
@@ -235,7 +256,7 @@ pub fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
         }
         return Err(e);
     }
-    Ok(format!("{} adds the tab sleeper to every profile: open ones within a minute, the others when you open them. Tabs you do not use then go to sleep after 5 minutes, so look at the memory again in 10 minutes.", names.join(" and ")))
+    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes, so look at the memory again in 10 minutes.", names.join(" and ")))
 }
 
 pub fn switch_startup(s: &Startup, on: bool) -> Res<String> {

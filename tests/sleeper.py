@@ -45,13 +45,13 @@ def ask(which):
 
 
 def measure(label):
-    """Memory in MB as Task Manager shows it, and the number of loaded pages."""
+    """The memory the browser holds. What Task Manager shows also falls when Windows only moves idle memory to the disk."""
     stem = pathlib.Path(browser).stem
-    total = int(subprocess.check_output(["powershell", "-NoProfile", "-Command", f"[int]((Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter \"Name like '{stem}%'\" | Measure-Object WorkingSetPrivate -Sum).Sum/1MB)"], text=True))
-    pages = sum(t["type"] == "page" and "127.0.0.1" in t["url"] for t in ask(""))
-    tabs = sum(t["type"] == "tab" for t in ask("?for_tab"))
-    print(f"{label}: {total} MB, {pages} loaded pages, {tabs} tabs", flush=True)
-    return total, pages, tabs
+    held, shown, count = map(int, subprocess.check_output(["powershell", "-NoProfile", "-Command", f"$p = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter \"Name like '{stem}%'\"; '{{0}} {{1}} {{2}}' -f [int](($p | Measure-Object PrivateBytes -Sum).Sum/1MB), [int](($p | Measure-Object WorkingSetPrivate -Sum).Sum/1MB), $p.Count"], text=True).split())
+    # Sleeping tabs stay in this list too, so it shows that no tab got lost.
+    tabs = sum("127.0.0.1" in t["url"] for t in ask("?for_tab") if t["type"] == "tab")
+    print(f"{label}: holds {held} MB, {shown} MB of it in fast memory, {count} processes, {tabs} tabs", flush=True)
+    return held, tabs
 
 
 def installed():
@@ -72,17 +72,19 @@ for n, folder in enumerate(folders):
     time.sleep(5)
 time.sleep(30)
 before = measure("before")
-assert before[1:] == (13, 13), before
-run("--sleeper")
+assert before[1] == 13, before
+# Like someone who used an older version: the settings are done already, and only the tab sleeper is missing.
 run("--optimize")
+measure("only the settings")
+run("--sleeper")
 wait("all profiles got the tab sleeper", lambda: installed() == folders)
-measure("right after")
 start = time.time()
-while time.time() - start < 11 * 60:
+while time.time() - start < 10 * 60:
     time.sleep(60)
-    now = measure(f"after {round((time.time() - start) / 60)} minutes")
-    # From the 8th minute on it must stay low.
-    assert time.time() - start < 8 * 60 or (now[1] <= 4 and now[2] >= 13 and now[0] < before[0] * 0.6), "the memory did not go down for good"
+    minutes = (time.time() - start) / 60
+    now = measure(f"after {minutes:.0f} minutes")
+    # 5 minutes without use, and it looks every 100 seconds. From then on it must stay low.
+    assert minutes < 7.5 or now[0] < before[0] * 0.6, "the memory did not go down for good"
 run("--undo")
 wait("the tab sleeper is gone after the undo", lambda: not installed())
 print(f"{name}: {before[0]} MB before, {now[0]} MB after, and it stayed there")

@@ -210,28 +210,12 @@ impl App {
                 }
                 if !chosen.is_empty() {
                     let names: Vec<&str> = chosen.iter().map(|s| s.browser.name).collect();
-                    text += &format!("The settings of {} change too.\n\n{CLOSING}", names.join(", "));
+                    text += &format!("The settings of {} change too.\n\n", names.join(", "));
                 }
-                let (list, more): (Vec<Browser>, bool) = (chosen.iter().map(|s| s.browser.clone()).collect(), self.more);
-                self.confirm = Some(Confirm {
-                    title: "Make browsers lighter?",
-                    text,
-                    button: "Make lighter",
-                    work: Box::new(move |pc, say| {
-                        let mut results = vec![];
-                        // First, while the user is still looking and can answer Windows' question.
-                        if !asleep.is_empty() {
-                            say("Waiting for your permission...".into());
-                            results.push(actions::sleeper_everywhere(asleep));
-                        }
-                        results.extend(list.iter().map(|b| actions::optimize(b, more, pc, say)));
-                        let text = |r: &Res<String>| match r {
-                            Ok(t) | Err(t) => t.clone(),
-                        };
-                        let all = results.iter().map(text).collect::<Vec<_>>().join(" ");
-                        if results.iter().any(Res::is_err) { Err(all) } else { Ok(all) }
-                    }),
-                });
+                text += CLOSING;
+                let list: Vec<Browser> = look.browsers.iter().filter(wanted).filter(|s| self.todo(s) > 0 || s.everywhere == Everywhere::Off).map(|s| s.browser.clone()).collect();
+                let more = self.more;
+                self.confirm = Some(Confirm { title: "Make browsers lighter?", text, button: "Make lighter", work: Box::new(move |pc, say| actions::lighten(&list, asleep, more, pc, say)) });
             }
         }
         ui.checkbox(&mut self.more, "Save even more: also stop looking for TVs to cast to");
@@ -302,7 +286,7 @@ impl App {
                 Everywhere::Off if have < all => {
                     look::bullet(ui, WARN, &format!("{} of {all} profiles keep every tab awake. \"Make lighter\" adds it to all of them.", all - have));
                 }
-                Everywhere::Off => look::bullet(ui, WARN, "Added by hand, so it may keep 6 tabs awake. \"Make lighter\" sets that to 0 in every profile."),
+                Everywhere::Off => look::bullet(ui, WARN, "Added by hand, so it may keep 6 tabs awake. \"Make lighter\" sets that to 0, except where you saved other options yourself."),
                 Everywhere::Company => {
                     look::bullet(ui, WARN, "A company manages the extensions here, so ask its administrator if you cannot add it.");
                 }
@@ -659,7 +643,7 @@ fn terminal(command: &str, args: &[String]) -> Res<()> {
         "--optimize" => {
             let mut failed = vec![];
             for b in browsers::find() {
-                match actions::optimize(&b, args.iter().any(|a| a == "--more"), &mut pc, &say) {
+                match actions::optimize(&b, args.iter().any(|a| a == "--more"), false, &mut pc, &say) {
                     Ok(t) => println!("{t}"),
                     Err(e) => failed.push(e),
                 }
@@ -669,9 +653,10 @@ fn terminal(command: &str, args: &[String]) -> Res<()> {
             }
         }
         "--sleeper" => {
-            let mut names: Vec<String> = browsers::find().iter().filter(|b| sleeper::state(b.name) == Everywhere::Off).map(|b| b.name.to_string()).collect();
+            let list: Vec<Browser> = browsers::find().into_iter().filter(|b| sleeper::state(b.name) == Everywhere::Off).collect();
+            let mut names: Vec<String> = list.iter().map(|b| b.name.to_string()).collect();
             names.dedup();
-            println!("{}", if names.is_empty() { "There is no browser left to add it to.".into() } else { actions::sleeper_everywhere(names)? });
+            println!("{}", if names.is_empty() { "There is no browser left to add it to.".into() } else { actions::lighten(&list, names, false, &mut pc, &say)? });
         }
         // Started by the app itself, with an administrator's rights.
         "--sleeper-on" => sleeper::as_administrator(&args[1..], true)?,

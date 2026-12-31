@@ -231,11 +231,11 @@ impl App {
         if look.browsers.iter().any(|s| matches!(s.everywhere, Everywhere::Off | Everywhere::On)) {
             let mut chosen = minutes;
             ui.horizontal_wrapped(|ui| {
-                let label = ui.label("In Chrome and Brave, unused tabs sleep after");
+                let label = ui.label("Unused tabs sleep after").on_hover_text("In Chrome and Brave");
                 for m in [2, 5, 10, 30] {
                     ui.selectable_value(&mut chosen, m, format!("{m} min"));
                 }
-                ui.label("or your own:");
+                ui.label("or");
                 ui.add(egui::DragValue::new(&mut chosen).range(sleeper::RANGE).suffix(" min")).labelled_by(label.id).on_hover_text("Click to type your own time");
             });
             if chosen != minutes {

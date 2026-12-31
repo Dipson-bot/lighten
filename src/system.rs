@@ -209,7 +209,8 @@ pub fn close(b: &Browser, pc: &mut Computer) -> Res<bool> {
         State::Running(pid) => end(pid, pc),
     }
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(40) {
+    // Many profiles on a slow computer need close to a minute.
+    while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(400));
         if state(b, &pc.procs()) == State::Closed {
             return Ok(true);

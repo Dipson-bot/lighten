@@ -196,7 +196,7 @@ impl App {
         let about = match (ready, asleep.is_empty()) {
             (true, _) if title == "Almost done" => "The big saving is missing: add the tab sleeper to the profiles below.",
             (true, _) => "Tabs you do not use for 5 minutes go to sleep. A tab loads again when you click it.",
-            (false, false) => "Lets unused tabs sleep in every profile, which saves the most, and changes the settings. You can undo it.",
+            (false, false) => "Adds the free extension Auto Tab Discard to every profile, so unused tabs sleep. That saves the most. You can undo it.",
             (false, true) => "Changes the settings, checks them, and keeps a copy to undo it.",
         };
         if look::hero(ui, &title, about, if ready { "Check again" } else { "Make lighter" }) {

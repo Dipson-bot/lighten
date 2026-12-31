@@ -256,7 +256,7 @@ fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
         }
         return Err(e);
     }
-    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes, so look at the memory again in 10 minutes.", names.join(" and ")))
+    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes. The first time it can take 20, so look at the memory again then.", names.join(" and ")))
 }
 
 pub fn switch_startup(s: &Startup, on: bool) -> Res<String> {

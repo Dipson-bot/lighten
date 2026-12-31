@@ -62,7 +62,7 @@ def wait(what, test, seconds=40):
 def run(*command):
     # A file, because a reopened browser would hold a pipe open for as long as it runs.
     with open(home / "said.txt", "w+", encoding="utf-8") as said:
-        code = subprocess.run([lighten, *command], env=env, stdout=said, stderr=said, timeout=90).returncode
+        code = subprocess.run([lighten, *command], env=env, stdout=said, stderr=said, timeout=150).returncode
         said.seek(0)
         text = said.read()
     print("$", *command, "\n" + text, flush=True)

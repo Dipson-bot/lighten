@@ -77,10 +77,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: "picture-${{ matrix.os }}", path: window.png, if-no-files-found: ignore }
   saving:
-    # Takes a quarter of an hour, so it runs next to the others.
-    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave] } }
+    # Takes a quarter of an hour, so it runs next to the others. Twice, because the start of the extension is a race.
+    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave], run: [1, 2] } }
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     env: { GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: utf-8 }
     steps:
       - uses: actions/checkout@v4
@@ -93,14 +93,16 @@ jobs:
         run: |
           gh release download -R brave/brave-browser -p BraveBrowserStandaloneSilentSetup.exe
           Start-Process .\BraveBrowserStandaloneSilentSetup.exe
-          for ($i = 0; $i -lt 60 -and -not (Test-Path "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"); $i++) { Start-Sleep 3 }
+          $places = "C:\Program Files", $env:LOCALAPPDATA | % { "$_\BraveSoftware\Brave-Browser\Application\brave.exe" }
+          for ($i = 0; $i -lt 60 -and -not ($found = $places | ? { Test-Path $_ }); $i++) { Start-Sleep 3 }
+          "BRAVE=$found" >> $env:GITHUB_ENV
           Start-Sleep 15; Get-Process brave -EA 0 | Stop-Process -Force -EA 0
       - name: The memory goes down and stays down
         shell: bash
         run: |
           case "${{ matrix.browser }}" in
             Chrome) b="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
-            Brave) b="C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" ;;
+            Brave) b="$BRAVE" ;;
           esac
           python -u tests/sleeper.py target/release/lighten.exe ${{ matrix.browser }} "$b" | tee -a "$GITHUB_STEP_SUMMARY"
   release:

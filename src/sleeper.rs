@@ -13,10 +13,22 @@ pub enum Everywhere {
     On,
 }
 
-/// Whether the browser handed the options to the tab sleeper of this profile. It keeps them in a small database.
-pub fn has_options(profile: &std::path::Path) -> bool {
+/// How long the user can let tabs wait, in minutes. The tab sleeper looks once a minute at most.
+pub const RANGE: std::ops::RangeInclusive<u32> = 1..=720;
+
+/// A browser and after how many minutes its tabs sleep, or None without the tab sleeper.
+pub type Wish = (String, Option<u32>);
+
+/// Whether the browser handed this time to the tab sleeper of this profile. It keeps the options in a small database,
+/// where the newest value comes last.
+pub fn has_options(profile: &std::path::Path, minutes: u32) -> bool {
     let files = std::fs::read_dir(profile.join("Managed Extension Settings").join(crate::browsers::SLEEPER));
-    files.into_iter().flatten().flatten().filter_map(|f| std::fs::read(f.path()).ok()).any(|t| t.windows(6).any(|w| w == b"period"))
+    let mut files: Vec<_> = files.into_iter().flatten().flatten().map(|f| (f.metadata().and_then(|m| m.modified()).ok(), f.path())).collect();
+    files.sort();
+    let text: Vec<u8> = files.into_iter().filter_map(|(_, f)| std::fs::read(f).ok()).flatten().collect();
+    let Some(at) = text.windows(6).rposition(|w| w == b"period") else { return false };
+    let digits: Vec<u8> = text[at + 6..].iter().take(20).copied().skip_while(|c| !c.is_ascii_digit()).take_while(u8::is_ascii_digit).collect();
+    digits == (minutes * 60).to_string().as_bytes()
 }
 
 #[cfg(not(windows))]
@@ -25,17 +37,22 @@ pub fn state(_: &str) -> Everywhere {
 }
 
 #[cfg(not(windows))]
-pub fn switch(_: &[String], _: bool) -> Res<()> {
+pub fn minutes(_: &str) -> Option<u32> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn switch(_: &[Wish]) -> Res<()> {
     Err("This works only on Windows.".into())
 }
 
 #[cfg(not(windows))]
-pub fn as_administrator(_: &[String], _: bool) -> Res<()> {
+pub fn as_administrator(_: &[String]) -> Res<()> {
     Err("This works only on Windows.".into())
 }
 
 #[cfg(windows)]
-pub use on_windows::{as_administrator, state, switch};
+pub use on_windows::{as_administrator, minutes, state, switch};
 
 #[cfg(windows)]
 mod on_windows {
@@ -72,6 +89,13 @@ mod on_windows {
         }
     }
 
+    /// After how many minutes tabs sleep, when this app set it up.
+    pub fn minutes(name: &str) -> Option<u32> {
+        let path = rules(name).filter(|_| state(name) == Everywhere::On)?;
+        let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(options(path)).ok()?;
+        key.get_value::<u32, _>("period").ok().map(|s| s / 60)
+    }
+
     fn read(root: &RegKey, path: &str) -> Everywhere {
         let Ok(key) = root.open_subkey(path) else { return Everywhere::Off };
         let foreign = |n: &str| n.starts_with("ExtensionInstall") || n == "CloudManagementEnrollmentToken";
@@ -87,11 +111,11 @@ mod on_windows {
         }
     }
 
-    fn write(root: &RegKey, path: &str, on: bool) -> std::io::Result<()> {
-        if on {
+    fn write(root: &RegKey, path: &str, minutes: Option<u32>) -> std::io::Result<()> {
+        if let Some(minutes) = minutes {
             // The options first, so the extension never starts without them.
             let (key, _) = root.create_subkey(options(path))?;
-            key.set_value("period", &300u32)?;
+            key.set_value("period", &(minutes * 60))?;
             key.set_value("number", &0u32)?;
             let (key, _) = root.create_subkey(install(path))?;
             key.set_value("update_url", &STORE)?;
@@ -115,26 +139,31 @@ mod on_windows {
     }
 
     /// The part that needs an administrator. Knows only the browsers above, whatever it is asked.
-    pub fn as_administrator(names: &[String], on: bool) -> Res<()> {
+    /// Each wish looks like "Chrome=5" or "Brave=off".
+    pub fn as_administrator(wishes: &[String]) -> Res<()> {
         let all = RegKey::predef(HKEY_LOCAL_MACHINE);
-        for name in names {
+        for wish in wishes {
+            let (name, time) = wish.split_once('=').ok_or("Unknown wish.")?;
             let path = rules(name).ok_or("Unknown browser.")?;
-            if on == (state(name) == Everywhere::Off) {
-                write(&all, path, on).map_err(|e| e.to_string())?;
+            let minutes = if time == "off" { None } else { Some(time.parse().ok().filter(|m| RANGE.contains(m)).ok_or("Unknown time.")?) };
+            let skip = if minutes.is_some() { Everywhere::Company } else { Everywhere::Off };
+            if state(name) != skip {
+                write(&all, path, minutes).map_err(|e| e.to_string())?;
             }
         }
         Ok(())
     }
 
     /// Starts this app once more with the rights to do it, which makes Windows ask the user.
-    pub fn switch(names: &[String], on: bool) -> Res<()> {
+    pub fn switch(wishes: &[Wish]) -> Res<()> {
         use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
         use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
         use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
         let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let (verb, exe) = (wide("runas"), wide(&exe.to_string_lossy()));
-        let args = wide(&format!("{} {}", if on { "--sleeper-on" } else { "--sleeper-off" }, names.join(" ")));
+        let list: Vec<String> = wishes.iter().map(|(name, time)| format!("{name}={}", time.map_or("off".into(), |m| m.to_string()))).collect();
+        let args = wide(&format!("--sleeper-set {}", list.join(" ")));
         // SAFETY: every text ends with a zero and lives until the call is over; the handle is closed once.
         unsafe {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -149,8 +178,7 @@ mod on_windows {
                 CloseHandle(info.hProcess);
             }
         }
-        let wanted = if on { Everywhere::On } else { Everywhere::Off };
-        if names.iter().all(|n| state(n) == wanted) { Ok(()) } else { Err("Windows did not keep the setting for the tab sleeper.".into()) }
+        if wishes.iter().all(|(n, time)| minutes(n) == *time && (time.is_some() || state(n) == Everywhere::Off)) { Ok(()) } else { Err("Windows did not keep the setting for the tab sleeper.".into()) }
     }
 
     #[cfg(test)]
@@ -161,18 +189,20 @@ mod on_windows {
         fn rules_are_added_removed_and_left_alone_when_a_company_has_some() {
             let root = RegKey::predef(HKEY_CURRENT_USER);
             let path = format!(r"Software\LightenTest{}", std::process::id());
-            write(&root, &path, true).unwrap();
+            write(&root, &path, Some(5)).unwrap();
             assert_eq!(read(&root, &path), Everywhere::On);
+            write(&root, &path, Some(2)).unwrap();
+            assert_eq!(root.open_subkey(options(&path)).unwrap().get_value::<u32, _>("period").unwrap(), 120);
             assert_eq!(root.open_subkey(options(&path)).unwrap().get_value::<u32, _>("number").unwrap(), 0);
-            write(&root, &path, false).unwrap();
+            write(&root, &path, None).unwrap();
             assert!(root.open_subkey(&path).is_err(), "nothing is left");
 
             // Someone else's rules stay.
             let (key, _) = root.create_subkey(&path).unwrap();
             key.set_value("HomepageLocation", &"x").unwrap();
             assert_eq!(read(&root, &path), Everywhere::Off);
-            write(&root, &path, true).unwrap();
-            write(&root, &path, false).unwrap();
+            write(&root, &path, Some(5)).unwrap();
+            write(&root, &path, None).unwrap();
             assert_eq!(key.get_value::<String, _>("HomepageLocation").unwrap(), "x");
             key.create_subkey("ExtensionInstallForcelist").unwrap();
             assert_eq!(read(&root, &path), Everywhere::Company);
@@ -187,12 +217,15 @@ mod options {
     fn are_found_only_when_they_are_there() {
         let profile = std::env::temp_dir().join(format!("lighten-options-{}", std::process::id()));
         let place = profile.join("Managed Extension Settings").join(crate::browsers::SLEEPER);
-        assert!(!super::has_options(&profile));
+        assert!(!super::has_options(&profile, 5));
         std::fs::create_dir_all(&place).unwrap();
         std::fs::write(place.join("000003.log"), "").unwrap();
-        assert!(!super::has_options(&profile));
+        assert!(!super::has_options(&profile, 5));
         std::fs::write(place.join("000003.log"), "\x01number\x010\x06period\x03300").unwrap();
-        assert!(super::has_options(&profile));
+        assert!(super::has_options(&profile, 5));
+        // Changed to 2 minutes later.
+        std::fs::write(place.join("000003.log"), "\x06period\x03300\x01number\x010\x06period\x03120").unwrap();
+        assert!(super::has_options(&profile, 2) && !super::has_options(&profile, 5));
         std::fs::remove_dir_all(profile).unwrap();
     }
 }

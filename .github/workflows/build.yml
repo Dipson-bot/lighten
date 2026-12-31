@@ -78,7 +78,7 @@ jobs:
         with: { name: "picture-${{ matrix.os }}", path: window.png, if-no-files-found: ignore }
   saving:
     # Takes a quarter of an hour, so it runs next to the others. Twice, because the start of the extension is a race.
-    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave], run: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave], minutes: ["5", "2", "5,2"] } }
     runs-on: windows-latest
     timeout-minutes: 50
     env: { GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: utf-8 }
@@ -104,7 +104,7 @@ jobs:
             Chrome) b="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
             Brave) b="$BRAVE" ;;
           esac
-          python -u tests/sleeper.py target/release/lighten.exe ${{ matrix.browser }} "$b" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -u tests/sleeper.py target/release/lighten.exe ${{ matrix.browser }} "$b" "${{ matrix.minutes }}" | tee -a "$GITHUB_STEP_SUMMARY"
   release:
     # Only when every system above passed.
     needs: [build, saving]

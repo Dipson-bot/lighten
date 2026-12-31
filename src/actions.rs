@@ -1,7 +1,7 @@
 //! What the buttons do, the history that makes everything undoable, and the instructions for a coding assistant.
 
 use crate::browsers::{self, Browser, Change, Res, Seen};
-use crate::sleeper::{self, Everywhere};
+use crate::sleeper::{self, Everywhere, Wish};
 use crate::system::{self, Computer, Startup, State};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,8 @@ pub enum What {
     Browser { name: String, data: PathBuf, changes: Vec<Change> },
     Startup { id: String, name: String, on: bool },
     Effects { before: Vec<(String, String)> },
-    Sleeper { names: Vec<String> },
+    /// The browsers, and what each had before.
+    Sleeper { before: Vec<Wish>, minutes: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +44,7 @@ impl Entry {
             What::Browser { name, changes, .. } => format!("{name}: {} changed", settings(changes.len())),
             What::Startup { name, on, .. } => format!("{name}: turned {} at startup", if *on { "on" } else { "off" }),
             What::Effects { .. } => "Window effects turned off".into(),
-            What::Sleeper { names } => format!("{}: tab sleeper added to all profiles", names.join(", ")),
+            What::Sleeper { before, minutes } => format!("{}: {}, tabs sleep after {}", names(before), if before.iter().any(|b| b.1.is_none()) { "tab sleeper added to all profiles" } else { "time changed" }, time(*minutes)),
         }
     }
 
@@ -55,7 +56,7 @@ impl Entry {
             }
             What::Startup { id, name, on } => json!({"kind": "startup", "id": id, "name": name, "on": on}),
             What::Effects { before } => json!({"kind": "effects", "before": before}),
-            What::Sleeper { names } => json!({"kind": "sleeper", "names": names}),
+            What::Sleeper { before, minutes } => json!({"kind": "sleeper", "names": before.iter().map(|b| &b.0).collect::<Vec<_>>(), "before": before.iter().map(|b| b.1).collect::<Vec<_>>(), "minutes": minutes}),
         };
         v["when"] = json!(self.when);
         v["undone"] = json!(self.undone);
@@ -85,7 +86,11 @@ impl Entry {
                 let pairs = v["before"].as_array()?.iter().map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())));
                 What::Effects { before: pairs.collect::<Option<_>>()? }
             }
-            "sleeper" => What::Sleeper { names: v["names"].as_array()?.iter().map(|n| n.as_str().map(String::from)).collect::<Option<_>>()? },
+            // Version 0.1.1 wrote only the names: it always added it, with 5 minutes.
+            "sleeper" => What::Sleeper {
+                before: v["names"].as_array()?.iter().enumerate().map(|(n, name)| Some((name.as_str()?.to_string(), v["before"][n].as_u64().map(|m| m as u32)))).collect::<Option<_>>()?,
+                minutes: v["minutes"].as_u64().unwrap_or(5) as u32,
+            },
             _ => return None,
         };
         Some(Entry { when: text("when")?, what, undone: v["undone"].as_bool()? })
@@ -94,6 +99,15 @@ impl Entry {
 
 fn settings(n: usize) -> String {
     format!("{n} setting{}", if n == 1 { "" } else { "s" })
+}
+
+/// "Chrome and Brave"
+fn names(list: &[Wish]) -> String {
+    list.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" and ")
+}
+
+pub fn time(minutes: u32) -> String {
+    format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
 }
 
 pub fn history() -> Res<Vec<Entry>> {
@@ -188,20 +202,20 @@ fn while_closed(b: &Browser, pc: &mut Computer, say: &dyn Fn(String), work: impl
     result
 }
 
-/// Everything "Make lighter" does: the tab sleeper for the browsers in `asleep`, then the settings of all in `list`.
-pub fn lighten(list: &[Browser], asleep: Vec<String>, more: bool, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
+/// Everything "Make lighter" does: tabs sleep after `minutes` in the browsers in `asleep`, then the settings of all in `list`.
+pub fn lighten(list: &[Browser], asleep: Vec<String>, minutes: u32, more: bool, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
     let mut results = vec![];
     // First, while the user is still looking and can answer Windows' question.
     if !asleep.is_empty() {
         say("Waiting for your permission...".into());
-        results.push(sleeper_everywhere(asleep.clone()));
+        results.push(sleeper_everywhere(&asleep, minutes));
     }
     let added = results.iter().all(Res::is_ok);
     for b in list {
         let sleeper = added && asleep.iter().any(|n| n == b.name);
         results.push(optimize(b, more, sleeper, pc, say));
         if sleeper {
-            if let Err(e) = deliver(b, pc, say) {
+            if let Err(e) = deliver(b, minutes, pc, say) {
                 results.push(Err(e));
             }
         }
@@ -252,28 +266,28 @@ pub fn optimize(b: &Browser, more: bool, restart: bool, pc: &mut Computer, say: 
 
 /// A browser that installs the tab sleeper often does not hand it its options, and then nothing sleeps. It always did at
 /// the next start, so start it once more when they are missing.
-fn deliver(b: &Browser, pc: &mut Computer, say: &dyn Fn(String)) -> Res<()> {
+fn deliver(b: &Browser, minutes: u32, pc: &mut Computer, say: &dyn Fn(String)) -> Res<()> {
     if system::state(b, &pc.procs()) == State::Closed {
         return Ok(());
     }
     say(format!("Checking the tab sleeper in {}...", b.name));
-    if arrived(b)? {
+    if arrived(b, minutes)? {
         return Ok(());
     }
     while_closed(b, pc, say, || Ok(String::new()))?;
-    if arrived(b)? {
+    if arrived(b, minutes)? {
         return Ok(());
     }
     Err(format!("The tab sleeper is not ready in every open profile of {} yet. Close {0} completely and open it again in a few minutes.", b.name))
 }
 
 /// Waits until every open profile has the tab sleeper with its options.
-fn arrived(b: &Browser) -> Res<bool> {
+fn arrived(b: &Browser, minutes: u32) -> Res<bool> {
     let mut installed = 0;
     for _ in 0..30 {
         std::thread::sleep(Duration::from_secs(2));
         let open: Vec<_> = browsers::profiles(b)?.into_iter().filter(|p| p.open).collect();
-        if !open.is_empty() && open.iter().all(|p| p.sleeper && sleeper::has_options(&b.data.join(&p.dir))) {
+        if !open.is_empty() && open.iter().all(|p| p.sleeper && sleeper::has_options(&b.data.join(&p.dir), minutes)) {
             return Ok(true);
         }
         // Options come within seconds after the installation or not at all.
@@ -285,19 +299,21 @@ fn arrived(b: &Browser) -> Res<bool> {
     Ok(false)
 }
 
-/// Adds the tab sleeper to every profile of these browsers. Windows asks the user for permission.
-fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
-    remember(What::Sleeper { names: names.clone() })?;
-    if let Err(e) = sleeper::switch(&names, true) {
+/// Adds the tab sleeper to every profile of these browsers, or changes its time. Windows asks the user for permission.
+fn sleeper_everywhere(list: &[String], minutes: u32) -> Res<String> {
+    let before: Vec<Wish> = list.iter().map(|n| (n.clone(), sleeper::minutes(n))).collect();
+    remember(What::Sleeper { before: before.clone(), minutes })?;
+    let wishes: Vec<Wish> = list.iter().map(|n| (n.clone(), Some(minutes))).collect();
+    if let Err(e) = sleeper::switch(&wishes) {
         // Nothing was changed, so there is nothing to undo.
-        let mut list = history()?;
-        if names.iter().all(|n| sleeper::state(n) != Everywhere::On) {
+        if before.iter().all(|(n, m)| sleeper::minutes(n) == *m) {
+            let mut list = history()?;
             list.pop();
             save_history(&list)?;
         }
         return Err(e);
     }
-    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes. Look at the memory again in 10 minutes.", names.join(" and ")))
+    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after {}. Look at the memory again in {}.", names(&before), time(minutes), time(minutes + 5)))
 }
 
 pub fn switch_startup(s: &Startup, on: bool) -> Res<String> {
@@ -335,9 +351,18 @@ pub fn undo(at: usize, pc: &mut Computer, say: &dyn Fn(String)) -> Res<String> {
             system::set_effects(before)?;
             "Window effects are back.".into()
         }
-        What::Sleeper { names } => {
-            sleeper::switch(names, false)?;
-            format!("{} removes the tab sleeper the next time it starts. If you had added it yourself in a profile, add it there again.", names.join(" and "))
+        What::Sleeper { before, .. } => {
+            sleeper::switch(before)?;
+            let part = |had: bool| before.iter().filter(|b| b.1.is_some() == had).cloned().collect::<Vec<Wish>>();
+            let (gone, back) = (part(false), part(true));
+            let mut said = vec![];
+            if !gone.is_empty() {
+                said.push(format!("{} removes the tab sleeper the next time it starts. If you had added it yourself in a profile, add it there again.", names(&gone)));
+            }
+            if !back.is_empty() {
+                said.push(format!("{} uses the old time for sleeping tabs the next time it starts.", names(&back)));
+            }
+            said.join(" ")
         }
     };
     list[at].undone = true;
@@ -386,7 +411,8 @@ pub fn prompt(look: &Look) -> String {
             t += &format!("- Profile folder \"{}\": {} extensions, Auto Tab Discard {}\n", p.dir, p.extensions, if p.sleeper { "installed" } else { "NOT installed" });
         }
         if s.everywhere == Everywhere::On {
-            t += "- Lighten added Auto Tab Discard to every profile with a Windows policy (ExtensionSettings, and 5 minutes and 0 tabs under 3rdparty). Keep it.\n";
+            let set = time(sleeper::minutes(s.browser.name).unwrap_or(5));
+            t += &format!("- Lighten added Auto Tab Discard to every profile with a Windows policy (ExtensionSettings, and {set} and 0 tabs under 3rdparty). Keep it.\n");
         }
         if let Some(e) = &s.error {
             t += &format!("- Problem: {e}\n");
@@ -460,12 +486,14 @@ mod tests {
             What::Browser { name: "Chrome".into(), data: "/x".into(), changes: vec![change(None), change(Some(Value::Null)), change(Some(json!(true)))] },
             What::Startup { id: "Run|A".into(), name: "A".into(), on: false },
             What::Effects { before: vec![("animations".into(), "true".into())] },
-            What::Sleeper { names: vec!["Chrome".into(), "Brave".into()] },
+            What::Sleeper { before: vec![("Chrome".into(), None), ("Brave".into(), Some(5))], minutes: 2 },
         ];
         for what in list {
             let e = Entry { when: "2026-01-02 03:04:05".into(), what, undone: false };
             assert_eq!(Entry::load(&e.save()).unwrap(), e);
         }
+        let old = json!({"kind": "sleeper", "names": ["Chrome"], "when": "x", "undone": false});
+        assert_eq!(Entry::load(&old).unwrap().what, What::Sleeper { before: vec![("Chrome".into(), None)], minutes: 5 });
     }
 
     #[test]

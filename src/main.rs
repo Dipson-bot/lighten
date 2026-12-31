@@ -121,6 +121,8 @@ struct App {
     /// Browsers the user does not want to change.
     skip: HashSet<&'static str>,
     more: bool,
+    /// After how many minutes tabs should sleep, once the user chose it.
+    minutes: Option<u32>,
     confirm: Option<Confirm>,
     update: Arc<Mutex<update::Status>>,
     updates: Sender<update::Ask>,
@@ -163,7 +165,7 @@ impl App {
     }
 
     fn with(shared: Arc<Mutex<Shared>>, jobs: Sender<Job>, update: Arc<Mutex<update::Status>>, updates: Sender<update::Ask>) -> Self {
-        App { shared, jobs, tab: Tab::Browsers, skip: HashSet::new(), more: false, confirm: None, update, updates, fresh: None }
+        App { shared, jobs, tab: Tab::Browsers, skip: HashSet::new(), more: false, minutes: None, confirm: None, update, updates, fresh: None }
     }
 
     fn run(&self, work: impl FnOnce(&mut Computer, &dyn Fn(String)) -> Res<String> + Send + 'static) {
@@ -182,8 +184,12 @@ impl App {
         }
         let wanted = |s: &&Seen| !self.skip.contains(s.browser.name);
         let chosen: Vec<&Seen> = look.browsers.iter().filter(wanted).filter(|s| self.todo(s) > 0).collect();
+        let minutes = self.minutes.or(look.browsers.iter().find_map(|s| s.minutes)).unwrap_or(5);
+        let other_time = |s: &Seen| s.minutes.is_some() && self.minutes.is_some_and(|m| s.minutes != Some(m));
         // Also when every profile has it already: added by hand it keeps 6 tabs awake, which this sets to 0.
-        let mut asleep: Vec<String> = look.browsers.iter().filter(wanted).filter(|s| s.everywhere == Everywhere::Off).map(|s| s.browser.name.to_string()).collect();
+        let sleeper = |s: &Seen| s.everywhere == Everywhere::Off || other_time(s);
+        let adds = look.browsers.iter().filter(wanted).any(|s| s.everywhere == Everywhere::Off);
+        let mut asleep: Vec<String> = look.browsers.iter().filter(wanted).filter(|s| sleeper(s)).map(|s| s.browser.name.to_string()).collect();
         asleep.dedup();
         let used: u64 = look.browsers.iter().map(|s| s.memory.total).sum();
         let ready = chosen.is_empty() && asleep.is_empty();
@@ -195,7 +201,8 @@ impl App {
         };
         let about = match (ready, asleep.is_empty()) {
             (true, _) if title == "Almost done" => "The big saving is missing: add the tab sleeper to the profiles below.",
-            (true, _) => "Tabs you do not use for 5 minutes go to sleep. A tab loads again when you click it.",
+            (true, _) => "Tabs you do not use go to sleep. A tab loads again when you click it.",
+            (false, false) if !adds => "Changes how soon unused tabs sleep. You can undo it.",
             (false, false) => "Adds the free extension Auto Tab Discard to every profile, so unused tabs sleep. That saves the most. You can undo it.",
             (false, true) => "Changes the settings, checks them, and keeps a copy to undo it.",
         };
@@ -206,16 +213,32 @@ impl App {
                 let mut text = String::new();
                 if !asleep.is_empty() {
                     let names = asleep.join(" and ");
-                    text += &format!("The free extension Auto Tab Discard is added to every profile of {names}. Windows asks for your permission once. {names} will then say \"Managed by your organization\", which only means that this setting exists.\n\nThis takes about 2 minutes, and {names} may close a second time. Do not start anything there until it is done.\n\n");
+                    if adds {
+                        text += &format!("The free extension Auto Tab Discard is added to every profile of {names}. {names} will then say \"Managed by your organization\", which only means that this setting exists.\n\n");
+                    }
+                    text += &format!("Tabs sleep after {0} without use. Windows asks for your permission once.\n\nThis takes about 2 minutes, and {names} may close a second time. Do not start anything there until it is done.\n\n", actions::time(minutes));
                 }
                 if !chosen.is_empty() {
                     let names: Vec<&str> = chosen.iter().map(|s| s.browser.name).collect();
                     text += &format!("The settings of {} change too.\n\n", names.join(", "));
                 }
                 text += CLOSING;
-                let list: Vec<Browser> = look.browsers.iter().filter(wanted).filter(|s| self.todo(s) > 0 || s.everywhere == Everywhere::Off).map(|s| s.browser.clone()).collect();
+                let list: Vec<Browser> = look.browsers.iter().filter(wanted).filter(|s| self.todo(s) > 0 || sleeper(s)).map(|s| s.browser.clone()).collect();
                 let more = self.more;
-                self.confirm = Some(Confirm { title: "Make browsers lighter?", text, button: "Make lighter", work: Box::new(move |pc, say| actions::lighten(&list, asleep, more, pc, say)) });
+                self.confirm = Some(Confirm { title: "Make browsers lighter?", text, button: "Make lighter", work: Box::new(move |pc, say| actions::lighten(&list, asleep, minutes, more, pc, say)) });
+            }
+        }
+        if look.browsers.iter().any(|s| matches!(s.everywhere, Everywhere::Off | Everywhere::On)) {
+            let mut chosen = minutes;
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label("In Chrome and Brave, unused tabs sleep after");
+                for m in [2, 5, 10, 30] {
+                    ui.selectable_value(&mut chosen, m, format!("{m} min"));
+                }
+                ui.add(egui::DragValue::new(&mut chosen).range(sleeper::RANGE).suffix(" min")).labelled_by(label.id).on_hover_text("Click to type your own time");
+            });
+            if chosen != minutes {
+                self.minutes = Some(chosen);
             }
         }
         ui.checkbox(&mut self.more, "Save even more: also stop looking for TVs to cast to");
@@ -280,7 +303,7 @@ impl App {
             let (all, have) = (s.profiles.len(), s.profiles.iter().filter(|p| p.sleeper).count());
             match s.everywhere {
                 Everywhere::On => {
-                    let text = if have < all { format!("{have} of {all} have it. The others get it when you open them.") } else { "Tabs sleep after 5 minutes without use".into() };
+                    let text = if have < all { format!("{have} of {all} have it. The others get it when you open them.") } else { format!("Tabs sleep after {} without use", actions::time(s.minutes.unwrap_or(5))) };
                     return look::entry(ui, "All profiles", &text, 0.0, |ui| look::chip(ui, GOOD, "Done"));
                 }
                 Everywhere::Off if have < all => {
@@ -653,16 +676,20 @@ fn terminal(command: &str, args: &[String]) -> Res<()> {
             }
         }
         "--sleeper" => {
-            let list: Vec<Browser> = browsers::find().into_iter().filter(|b| sleeper::state(b.name) == Everywhere::Off).collect();
+            let minutes = args.get(1).map_or(Some(5), |m| m.parse().ok()).filter(|m| sleeper::RANGE.contains(m)).ok_or("Give the time in minutes, from 1 to 720.")?;
+            let list: Vec<Browser> = browsers::find().into_iter().filter(|b| match sleeper::state(b.name) {
+                Everywhere::Off => true,
+                Everywhere::On => args.len() > 1 && sleeper::minutes(b.name) != Some(minutes),
+                _ => false,
+            }).collect();
             let mut names: Vec<String> = list.iter().map(|b| b.name.to_string()).collect();
             names.dedup();
-            println!("{}", if names.is_empty() { "There is no browser left to add it to.".into() } else { actions::lighten(&list, names, false, &mut pc, &say)? });
+            println!("{}", if names.is_empty() { "There is no browser left to add it to.".into() } else { actions::lighten(&list, names, minutes, false, &mut pc, &say)? });
         }
         // Started by the app itself, with an administrator's rights.
-        "--sleeper-on" => sleeper::as_administrator(&args[1..], true)?,
-        "--sleeper-off" => sleeper::as_administrator(&args[1..], false)?,
+        "--sleeper-set" => sleeper::as_administrator(&args[1..])?,
         "--undo" => println!("{}", actions::undo_all(&mut pc, &say)?),
-        _ => return Err("Use --check, --optimize [--more], --sleeper, --undo or --prompt.".into()),
+        _ => return Err("Use --check, --optimize [--more], --sleeper [minutes], --undo or --prompt.".into()),
     }
     Ok(())
 }
@@ -712,6 +739,7 @@ mod tests {
             let mut s = browsers::look(b, &[]);
             std::fs::remove_dir_all(data).unwrap();
             s.everywhere = if name == "Edge" { Everywhere::Unavailable } else if trouble { Everywhere::Off } else { Everywhere::On };
+            s.minutes = (s.everywhere == Everywhere::On).then_some(5);
             let folder = std::mem::replace(&mut s.browser.data, format!("/home/me/{name}").into());
             s.todo.iter_mut().for_each(|c| c.file = s.browser.data.join(c.file.strip_prefix(&folder).unwrap()));
             s.memory = Memory { total: 2_900 << 20, reserved: 4_100 << 20, pages: 1_900 << 20, page_count: 13, extensions: 480 << 20 };

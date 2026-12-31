@@ -386,6 +386,8 @@ pub struct Seen {
     pub lost: Vec<&'static str>,
     /// Whether the tab sleeper is set up for all profiles at once.
     pub everywhere: Everywhere,
+    /// After how many minutes tabs sleep then.
+    pub minutes: Option<u32>,
 }
 
 impl Seen {
@@ -406,7 +408,7 @@ pub fn look(b: Browser, procs: &[Proc]) -> Seen {
         Ok((p, t)) => (p, t, None),
         Err(e) => (vec![], vec![], Some(e)),
     };
-    let mut seen = Seen { everywhere: sleeper::state(b.name), browser: b, state: State::Closed, profiles, todo, memory: Memory::default(), error, lost: vec![] };
+    let mut seen = Seen { everywhere: sleeper::state(b.name), minutes: sleeper::minutes(b.name), browser: b, state: State::Closed, profiles, todo, memory: Memory::default(), error, lost: vec![] };
     seen.measure(procs);
     seen
 }

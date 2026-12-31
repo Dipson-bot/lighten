@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.2
+
+- Choose after how many minutes unused tabs sleep in Chrome and Brave (Windows): 2, 5, 10, 30 or your own time, from 1 to 720. It stays 5 minutes until you change it, and Undo brings back the time from before.
+
 ## 0.1.1
 
 - "Make lighter" now adds the tab sleeper to every profile of Chrome and Brave at once (Windows), with 5 minutes and 0 tabs already set. It is the free extension Auto Tab Discard, and it is where the big saving comes from. Before, it had to be added in each profile by hand. Windows asks for permission once, and Undo removes it again.

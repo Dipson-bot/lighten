@@ -2,13 +2,14 @@
 and checks that the memory goes down and stays down. Then undoes it.
 
 Changes rules for the whole computer, so it runs only on a build server.
-Usage: python tests/sleeper.py <lighten> <name> <browser program>
+Usage: python tests/sleeper.py <lighten> <name> <browser program> [minutes,changed to,...]
 """
 import http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time, urllib.request
 
 assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS"), "only on GitHub's Windows computers"
 lighten, name, browser = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
 SLEEPER, PORT = "jhnleheckmknfcgijgkadoemagpecfol", 9333
+times = (sys.argv[4] if len(sys.argv) > 4 else "5").split(",")
 home = pathlib.Path(tempfile.mkdtemp())
 data = home / "data"
 folders = ["Default", "Profile 1", "Profile 2", "Profile 3"]
@@ -32,11 +33,11 @@ args = ["--no-first-run", "--no-default-browser-check", f"--remote-debugging-por
 env = dict(os.environ, LIGHTEN_BROWSER="|".join([name, browser, str(data), *args]), LIGHTEN_OUTPUT=str(home / "out"))
 
 
-def run(command):
+def run(*command):
     with open(home / "said.txt", "w+", encoding="utf-8") as said:
-        code = subprocess.run([lighten, command], env=env, stdout=said, stderr=said, timeout=400).returncode
+        code = subprocess.run([lighten, *command], env=env, stdout=said, stderr=said, timeout=400).returncode
         said.seek(0)
-        print("$", command, "\n" + said.read(), flush=True)
+        print("$", *command, "\n" + said.read(), flush=True)
     assert code == 0, "lighten failed"
 
 
@@ -76,10 +77,11 @@ assert before[1] == 13, before
 # Like someone who used an older version: the settings are done already, and only the tab sleeper is missing.
 run("--optimize")
 measure("only the settings")
-run("--sleeper")
-wait("all profiles got the tab sleeper", lambda: installed() == folders)
+for minutes in times:
+    run("--sleeper", minutes)
+    wait(f"all profiles got the tab sleeper with {minutes} minutes", lambda: installed() == folders)
 start, low = time.time(), 0
-# Usually 5 to 7 minutes.
+# The chosen time, and up to two minutes more until the tab sleeper looks again.
 # Once the memory is down it must stay down.
 while low < 5:
     time.sleep(60)
@@ -89,7 +91,7 @@ while low < 5:
         low += 1
     else:
         assert not low, "the memory went up again"
-        assert minutes < 12, "the memory did not go down"
+        assert minutes < int(times[-1]) + 5, "the memory did not go down"
 assert now[1] == 13, "tabs got lost"
 run("--undo")
 wait("the tab sleeper is gone after the undo", lambda: not installed())

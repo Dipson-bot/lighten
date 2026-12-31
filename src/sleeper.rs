@@ -19,16 +19,23 @@ pub const RANGE: std::ops::RangeInclusive<u32> = 1..=720;
 /// A browser and after how many minutes its tabs sleep, or None without the tab sleeper.
 pub type Wish = (String, Option<u32>);
 
-/// Whether the browser handed this time to the tab sleeper of this profile. It keeps the options in a small database,
-/// where the newest value comes last.
+/// Whether the browser handed this time to the tab sleeper of this profile. It keeps the options in a small database:
+/// numbered files, the newest last. The value comes one byte after the name in a .log file, and eight in an .ldb file.
 pub fn has_options(profile: &std::path::Path, minutes: u32) -> bool {
     let files = std::fs::read_dir(profile.join("Managed Extension Settings").join(crate::browsers::SLEEPER));
-    let mut files: Vec<_> = files.into_iter().flatten().flatten().map(|f| (f.metadata().and_then(|m| m.modified()).ok(), f.path())).collect();
+    let mut files: Vec<_> = files.into_iter().flatten().flatten().map(|f| f.path()).collect();
     files.sort();
-    let text: Vec<u8> = files.into_iter().filter_map(|(_, f)| std::fs::read(f).ok()).flatten().collect();
-    let Some(at) = text.windows(6).rposition(|w| w == b"period") else { return false };
-    let digits: Vec<u8> = text[at + 6..].iter().take(20).copied().skip_while(|c| !c.is_ascii_digit()).take_while(u8::is_ascii_digit).collect();
-    digits == (minutes * 60).to_string().as_bytes()
+    let newest = files.iter().rev().find_map(|f| {
+        let gap = match f.extension()?.to_str()? {
+            "log" => 1,
+            "ldb" => 8,
+            _ => return None,
+        };
+        let text = std::fs::read(f).ok()?;
+        let at = text.windows(6).rposition(|w| w == b"period")? + 6 + gap;
+        Some(text.get(at..)?.iter().copied().take_while(u8::is_ascii_digit).collect::<Vec<u8>>())
+    });
+    newest.is_some_and(|v| v == (minutes * 60).to_string().as_bytes())
 }
 
 #[cfg(not(windows))]
@@ -226,6 +233,12 @@ mod options {
         // Changed to 2 minutes later.
         std::fs::write(place.join("000003.log"), "\x06period\x03300\x01number\x010\x06period\x03120").unwrap();
         assert!(super::has_options(&profile, 2) && !super::has_options(&profile, 5));
+        // Later the browser moves them to another file, and names them in a list without their values.
+        std::fs::write(place.join("000006.log"), "").unwrap();
+        std::fs::remove_file(place.join("000003.log")).unwrap();
+        std::fs::write(place.join("000005.ldb"), b"\x00\x0e\x01number\x01\x01\0\0\0\0\0\x000\x00\x0e\x03period\x01\x02\0\0\0\0\0\x00300\0\0\0\0").unwrap();
+        std::fs::write(place.join("MANIFEST-000004"), b"\x0eperiod\x01\x02\0\0\0\0\0\0").unwrap();
+        assert!(super::has_options(&profile, 5) && !super::has_options(&profile, 2));
         std::fs::remove_dir_all(profile).unwrap();
     }
 }

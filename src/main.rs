@@ -235,6 +235,7 @@ impl App {
                 for m in [2, 5, 10, 30] {
                     ui.selectable_value(&mut chosen, m, format!("{m} min"));
                 }
+                ui.label("or your own:");
                 ui.add(egui::DragValue::new(&mut chosen).range(sleeper::RANGE).suffix(" min")).labelled_by(label.id).on_hover_text("Click to type your own time");
             });
             if chosen != minutes {

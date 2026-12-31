@@ -34,7 +34,7 @@ env = dict(os.environ, LIGHTEN_BROWSER="|".join([name, browser, str(data), *args
 
 def run(command):
     with open(home / "said.txt", "w+", encoding="utf-8") as said:
-        code = subprocess.run([lighten, command], env=env, stdout=said, stderr=said, timeout=180).returncode
+        code = subprocess.run([lighten, command], env=env, stdout=said, stderr=said, timeout=400).returncode
         said.seek(0)
         print("$", command, "\n" + said.read(), flush=True)
     assert code == 0, "lighten failed"
@@ -79,7 +79,7 @@ measure("only the settings")
 run("--sleeper")
 wait("all profiles got the tab sleeper", lambda: installed() == folders)
 start, low = time.time(), 0
-# Usually 5 to 7 minutes. When the extension starts before its options are there, the browser reads them again after 15.
+# Usually 5 to 7 minutes.
 # Once the memory is down it must stay down.
 while low < 5:
     time.sleep(60)
@@ -89,7 +89,7 @@ while low < 5:
         low += 1
     else:
         assert not low, "the memory went up again"
-        assert minutes < 22, "the memory did not go down"
+        assert minutes < 12, "the memory did not go down"
 assert now[1] == 13, "tabs got lost"
 run("--undo")
 wait("the tab sleeper is gone after the undo", lambda: not installed())

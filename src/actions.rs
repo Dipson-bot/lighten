@@ -198,7 +198,13 @@ pub fn lighten(list: &[Browser], asleep: Vec<String>, more: bool, pc: &mut Compu
     }
     let added = results.iter().all(Res::is_ok);
     for b in list {
-        results.push(optimize(b, more, added && asleep.iter().any(|n| n == b.name), pc, say));
+        let sleeper = added && asleep.iter().any(|n| n == b.name);
+        results.push(optimize(b, more, sleeper, pc, say));
+        if sleeper {
+            if let Err(e) = deliver(b, pc, say) {
+                results.push(Err(e));
+            }
+        }
     }
     let failed = results.iter().any(Res::is_err);
     let all = results.into_iter().map(|r| r.unwrap_or_else(|e| e)).collect::<Vec<_>>().join(" ");
@@ -244,6 +250,41 @@ pub fn optimize(b: &Browser, more: bool, restart: bool, pc: &mut Computer, say: 
     Ok(format!("{}: {} changed and checked.", b.name, settings(changed.len())))
 }
 
+/// A browser that installs the tab sleeper often does not hand it its options, and then nothing sleeps. It always did at
+/// the next start, so start it once more when they are missing.
+fn deliver(b: &Browser, pc: &mut Computer, say: &dyn Fn(String)) -> Res<()> {
+    if system::state(b, &pc.procs()) == State::Closed {
+        return Ok(());
+    }
+    say(format!("Checking the tab sleeper in {}...", b.name));
+    if arrived(b)? {
+        return Ok(());
+    }
+    while_closed(b, pc, say, || Ok(String::new()))?;
+    if arrived(b)? {
+        return Ok(());
+    }
+    Err(format!("The tab sleeper is not ready in every open profile of {} yet. Close {0} completely and open it again in a few minutes.", b.name))
+}
+
+/// Waits until every open profile has the tab sleeper with its options.
+fn arrived(b: &Browser) -> Res<bool> {
+    let mut installed = 0;
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_secs(2));
+        let open: Vec<_> = browsers::profiles(b)?.into_iter().filter(|p| p.open).collect();
+        if !open.is_empty() && open.iter().all(|p| p.sleeper && sleeper::has_options(&b.data.join(&p.dir))) {
+            return Ok(true);
+        }
+        // Options come within seconds after the installation or not at all.
+        installed += open.iter().all(|p| p.sleeper) as u32;
+        if installed > 8 {
+            break;
+        }
+    }
+    Ok(false)
+}
+
 /// Adds the tab sleeper to every profile of these browsers. Windows asks the user for permission.
 fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
     remember(What::Sleeper { names: names.clone() })?;
@@ -256,7 +297,7 @@ fn sleeper_everywhere(names: Vec<String>) -> Res<String> {
         }
         return Err(e);
     }
-    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes. The first time it can take 20, so look at the memory again then.", names.join(" and ")))
+    Ok(format!("{} now has the tab sleeper in every profile. Tabs you do not use go to sleep after 5 minutes. Look at the memory again in 10 minutes.", names.join(" and ")))
 }
 
 pub fn switch_startup(s: &Startup, on: bool) -> Res<String> {

@@ -13,6 +13,12 @@ pub enum Everywhere {
     On,
 }
 
+/// Whether the browser handed the options to the tab sleeper of this profile. It keeps them in a small database.
+pub fn has_options(profile: &std::path::Path) -> bool {
+    let files = std::fs::read_dir(profile.join("Managed Extension Settings").join(crate::browsers::SLEEPER));
+    files.into_iter().flatten().flatten().filter_map(|f| std::fs::read(f.path()).ok()).any(|t| t.windows(6).any(|w| w == b"period"))
+}
+
 #[cfg(not(windows))]
 pub fn state(_: &str) -> Everywhere {
     Everywhere::Unavailable
@@ -172,5 +178,21 @@ mod on_windows {
             assert_eq!(read(&root, &path), Everywhere::Company);
             root.delete_subkey_all(&path).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod options {
+    #[test]
+    fn are_found_only_when_they_are_there() {
+        let profile = std::env::temp_dir().join(format!("lighten-options-{}", std::process::id()));
+        let place = profile.join("Managed Extension Settings").join(crate::browsers::SLEEPER);
+        assert!(!super::has_options(&profile));
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("000003.log"), "").unwrap();
+        assert!(!super::has_options(&profile));
+        std::fs::write(place.join("000003.log"), "\x01number\x010\x06period\x03300").unwrap();
+        assert!(super::has_options(&profile));
+        std::fs::remove_dir_all(profile).unwrap();
     }
 }

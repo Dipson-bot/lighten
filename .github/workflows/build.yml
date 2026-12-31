@@ -78,7 +78,7 @@ jobs:
         with: { name: "picture-${{ matrix.os }}", path: window.png, if-no-files-found: ignore }
   saving:
     # Takes a quarter of an hour, so it runs next to the others. Twice, because the start of the extension is a race.
-    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave], run: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { browser: [Chrome, Brave], run: [1, 2, 3] } }
     runs-on: windows-latest
     timeout-minutes: 50
     env: { GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: utf-8 }

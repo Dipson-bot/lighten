@@ -206,7 +206,7 @@ impl App {
                 let mut text = String::new();
                 if !asleep.is_empty() {
                     let names = asleep.join(" and ");
-                    text += &format!("The free extension Auto Tab Discard is added to every profile of {names}. Windows asks for your permission once. {names} will then say \"Managed by your organization\", which only means that this setting exists.\n\n");
+                    text += &format!("The free extension Auto Tab Discard is added to every profile of {names}. Windows asks for your permission once. {names} will then say \"Managed by your organization\", which only means that this setting exists.\n\nThis takes about 2 minutes, and {names} may close a second time. Do not start anything there until it is done.\n\n");
                 }
                 if !chosen.is_empty() {
                     let names: Vec<&str> = chosen.iter().map(|s| s.browser.name).collect();
@@ -717,7 +717,7 @@ mod tests {
             s.memory = Memory { total: 2_900 << 20, reserved: 4_100 << 20, pages: 1_900 << 20, page_count: 13, extensions: 480 << 20 };
             s.state = State::Running(1);
             if trouble {
-                s.profiles.extend(["A client profile with a very long name that goes on and on", "Shop"].map(|n| Profile { dir: n.into(), name: n.into(), extensions: 3, sleeper: false }));
+                s.profiles.extend(["A client profile with a very long name that goes on and on", "Shop"].map(|n| Profile { dir: n.into(), name: n.into(), extensions: 3, sleeper: false, open: true }));
                 s.lost = vec!["Turn on Memory Saver"];
             } else {
                 s.todo.clear();

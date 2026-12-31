@@ -224,6 +224,8 @@ pub struct Profile {
     pub name: String,
     pub extensions: usize,
     pub sleeper: bool,
+    /// Its windows are open, or were when the browser closed.
+    pub open: bool,
 }
 
 /// The name the browser itself shows, such as "Work (me@example.com)".
@@ -254,6 +256,10 @@ pub fn profiles(b: &Browser) -> Res<Vec<Profile>> {
         let ids: Vec<String> = dirs.map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.len() == 32).collect();
         p.extensions = ids.len();
         p.sleeper = ids.iter().any(|i| i == SLEEPER);
+        p.open = match get(&state, "profile.last_active_profiles").and_then(Value::as_array).filter(|l| !l.is_empty()) {
+            Some(list) => list.iter().any(|d| d == p.dir.as_str()),
+            None => get(&state, "profile.last_used").and_then(Value::as_str).unwrap_or("Default") == p.dir,
+        };
     }
     list.sort_by_key(|p| p.dir.clone());
     Ok(list)
